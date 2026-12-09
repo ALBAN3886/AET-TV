@@ -4378,7 +4378,7 @@
     }
     $('adminAddHuhuBtn')?.addEventListener('click', async ()=>{
       const title = $('adminHuhuTitle').value.trim();
-      const icon = $('adminHuhuIcon').value.trim();
+      const icon = [...$('adminHuhuIcon').value.trim()].slice(0, 2).join('') || '\u{1F517}';
       const url = $('adminHuhuUrl').value.trim();
       if(!title || !url) return toast('Titre et lien requis');
       try{
