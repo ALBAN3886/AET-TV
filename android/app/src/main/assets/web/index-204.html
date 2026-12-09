@@ -1570,7 +1570,7 @@
     }
     $('adminAddHuhuBtn')?.addEventListener('click', async ()=>{
       const title = $('adminHuhuTitle').value.trim();
-      const icon = [...$('adminHuhuIcon').value.trim()].slice(0, 2).join('') || '\u{1F517}';
+      const icon = (v => v.indexOf('data:image/') === 0 ? v : [...v].slice(0, 2).join(''))($('adminHuhuIcon').value.trim()) || '\u{1F517}';
       const url = $('adminHuhuUrl').value.trim();
       if(!title || !url) return toast('Titre et lien requis');
       try{
@@ -2028,5 +2028,186 @@
     function boot(){ favs=getFavs(); hist=getHist(); renderFavs(); renderHist(); renderEvents(); renderYTTiles(); loadPlaylist(); applySettingsUI(); setHeader('live-tv'); checkParentalLock(); loadRemoteProxyConfig(); loadRemoteLabels(); loadRemoteEvents().then(()=>{ if(remoteEvents.length) switchScreen('live-event'); }); checkAppUpdate(); loadRemoteYoutube(); loadRemoteYtShortcuts(); loadRemoteHuhuLinks(); }
     boot();
   </script>
+<!-- ALBAN-TV-PATCH START -->
+<style>
+  .atv-img{width:1.6em;height:1.6em;object-fit:cover;border-radius:8px;vertical-align:middle;display:inline-block}
+  .tile .ti .atv-img{width:36px;height:36px}
+  .atv-pick{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .atv-pick button{padding:8px 12px;border-radius:10px;border:1px solid #ddd;background:#f4f4f4;color:#7a0000;font-weight:700;cursor:pointer}
+  .atv-pick img{width:42px;height:42px;object-fit:cover;border-radius:8px;display:none;border:1px solid #ddd}
+  #atvViewer{position:fixed;inset:0;z-index:99999;background:#000;display:none;flex-direction:column}
+  #atvViewer.open{display:flex}
+  #atvViewer .bar{display:flex;align-items:center;gap:8px;padding:6px 8px;background:linear-gradient(90deg,#b5121b,#7a0000);color:#fff}
+  #atvViewer .bar span{flex:1;font-size:12px;opacity:.85;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+  #atvViewer .bar button{background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:8px;padding:8px 12px;font-weight:800;cursor:pointer}
+  #atvViewer .bar button:focus{outline:2px solid #fff}
+  #atvViewer iframe{flex:1;width:100%;border:0;background:#fff}
+</style>
+<script>
+(function(){
+  var $id = function(i){ return document.getElementById(i); };
+  var RX = /data:image\/[a-zA-Z+.\-]+;base64,[A-Za-z0-9+\/=]+/;
+
+  /* ---------- 1. Afficher les images a la place du texte data:image ---------- */
+  function fixNode(root){
+    if(!root) return;
+    if(root.nodeType === 1){
+      if(root.id === 'adminHuhuIcon') return;
+      if((root.textContent || '').indexOf('data:image/') < 0) return;
+    } else if(root.nodeType !== 3) return;
+    var nodes = [];
+    if(root.nodeType === 3) nodes.push(root);
+    else {
+      var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), n;
+      while((n = w.nextNode())) nodes.push(n);
+    }
+    nodes.forEach(function(t){
+      var v = t.nodeValue;
+      if(!v || v.indexOf('data:image/') < 0) return;
+      var p = t.parentNode;
+      if(!p || /^(SCRIPT|STYLE|TEXTAREA)$/.test(p.tagName)) return;
+      var m = v.match(RX); if(!m) return;
+      var frag = document.createDocumentFragment();
+      var before = v.slice(0, m.index), after = v.slice(m.index + m[0].length);
+      if(before) frag.appendChild(document.createTextNode(before));
+      var img = document.createElement('img');
+      img.className = 'atv-img'; img.alt = ''; img.src = m[0];
+      frag.appendChild(img);
+      if(after) frag.appendChild(document.createTextNode(after));
+      p.replaceChild(frag, t);
+    });
+  }
+  fixNode(document.body);
+  new MutationObserver(function(list){
+    list.forEach(function(r){
+      if(r.type === 'characterData') fixNode(r.target);
+      r.addedNodes.forEach(fixNode);
+    });
+  }).observe(document.body, { childList:true, subtree:true, characterData:true });
+
+  /* ---------- 2. Bouton "Choisir une image" dans l'Admin ---------- */
+  function setupPicker(){
+    var input = $id('adminHuhuIcon');
+    if(!input || $id('atvPickBtn')) return;
+    var box = document.createElement('div');
+    box.className = 'atv-pick';
+    box.innerHTML =
+      '<button type="button" id="atvPickBtn">\uD83D\uDDBC\uFE0F Choisir une image</button>' +
+      '<button type="button" id="atvClearBtn" style="display:none">\u2715 Retirer</button>' +
+      '<img id="atvPrev" alt="">' +
+      '<input type="file" id="atvFile" accept="image/*" style="display:none">';
+    input.parentNode.appendChild(box);
+    var file = $id('atvFile'), prev = $id('atvPrev'), clr = $id('atvClearBtn');
+
+    function show(){
+      var ok = input.value.indexOf('data:image/') === 0;
+      prev.src = ok ? input.value : '';
+      prev.style.display = ok ? 'block' : 'none';
+      clr.style.display = ok ? 'inline-block' : 'none';
+    }
+    $id('atvPickBtn').onclick = function(){ file.click(); };
+    clr.onclick = function(){ input.value = ''; show(); };
+    input.addEventListener('input', show);
+    document.addEventListener('click', function(){ setTimeout(show, 300); });
+
+    file.onchange = function(){
+      var f = file.files && file.files[0]; if(!f) return;
+      var r = new FileReader();
+      r.onload = function(){
+        var im = new Image();
+        im.onload = function(){
+          var max = 128, s = Math.min(1, max / Math.max(im.width, im.height));
+          var c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(im.width * s));
+          c.height = Math.max(1, Math.round(im.height * s));
+          c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+          var d = c.toDataURL('image/webp', 0.85);
+          if(d.indexOf('data:image/webp') !== 0) d = c.toDataURL('image/png');
+          input.value = d; show(); file.value = '';
+        };
+        im.src = r.result;
+      };
+      r.readAsDataURL(f);
+    };
+  }
+  setupPicker();
+
+  /* ---------- 3. Ouvrir les liens ALBAN TV DANS le site ---------- */
+  var viewer = null, frame = null, label = null, pushed = false;
+  function isOpen(){ return viewer && viewer.classList.contains('open'); }
+  function build(){
+    if(viewer) return;
+    viewer = document.createElement('div');
+    viewer.id = 'atvViewer';
+    viewer.innerHTML =
+      '<div class="bar">' +
+        '<button type="button" id="atvClose">\u2715 Fermer</button>' +
+        '<span id="atvLabel"></span>' +
+        '<button type="button" id="atvReload">\u21BB</button>' +
+      '</div>' +
+      '<iframe id="atvFrame" allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen ' +
+      'sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"></iframe>';
+    document.body.appendChild(viewer);
+    frame = $id('atvFrame'); label = $id('atvLabel');
+    $id('atvClose').onclick = function(){ closeV(true); };
+    $id('atvReload').onclick = reloadV;
+  }
+  function norm(u){
+    u = (u || '').trim(); if(!u) return '';
+    if(!/^https?:\/\//i.test(u)) u = 'https://' + u;
+    return u;
+  }
+  function openV(u){
+    u = norm(u); if(!u) return;
+    build();
+    frame.src = u; label.textContent = u;
+    viewer.classList.add('open');
+    document.documentElement.style.overflow = 'hidden';
+    setTimeout(function(){ var b = $id('atvClose'); if(b) b.focus(); }, 50);
+    if(!pushed){ try{ history.pushState({ atv:1 }, ''); pushed = true; }catch(e){} }
+  }
+  function reloadV(){
+    if(!frame) return;
+    var u = frame.src; frame.src = 'about:blank';
+    setTimeout(function(){ frame.src = u; }, 60);
+  }
+  function closeV(fromButton){
+    if(!isOpen()) return;
+    viewer.classList.remove('open');
+    frame.src = 'about:blank';
+    document.documentElement.style.overflow = '';
+    if(fromButton && pushed){ pushed = false; try{ history.back(); }catch(e){} }
+    else pushed = false;
+  }
+  window.addEventListener('popstate', function(){ if(isOpen()){ pushed = false; closeV(false); } });
+  document.addEventListener('keydown', function(e){
+    if(isOpen() && (e.key === 'Escape' || e.key === 'GoBack' || e.key === 'BrowserBack' || e.keyCode === 4)){
+      e.preventDefault(); e.stopPropagation(); closeV(true);
+    }
+  }, true);
+
+  document.addEventListener('click', function(e){
+    var t = e.target; if(!t || !t.closest) return;
+
+    var tile = t.closest('#screen-huhu [data-huhu], #huhuTiles .tile');
+    if(tile){
+      var u = tile.getAttribute('data-huhu') || tile.getAttribute('data-url') || tile.getAttribute('href');
+      if(u){ e.preventDefault(); e.stopImmediatePropagation(); openV(u); return; }
+    }
+    if(t.closest('#huhuOpenBtn')){
+      e.preventDefault(); e.stopImmediatePropagation();
+      openV(($id('huhuUrl') || {}).value); return;
+    }
+    if(t.closest('#huhuReloadBtn') && isOpen()){
+      e.preventDefault(); e.stopImmediatePropagation(); reloadV(); return;
+    }
+    var a = t.closest('#screen-huhu a[href]');
+    if(a && /^https?:/i.test(a.href)){
+      e.preventDefault(); e.stopImmediatePropagation(); openV(a.href);
+    }
+  }, true);
+})();
+</script>
+<!-- ALBAN-TV-PATCH END -->
 </body>
 </html>
