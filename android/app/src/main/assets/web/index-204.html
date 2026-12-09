@@ -2028,6 +2028,7 @@
     function boot(){ favs=getFavs(); hist=getHist(); renderFavs(); renderHist(); renderEvents(); renderYTTiles(); loadPlaylist(); applySettingsUI(); setHeader('live-tv'); checkParentalLock(); loadRemoteProxyConfig(); loadRemoteLabels(); loadRemoteEvents().then(()=>{ if(remoteEvents.length) switchScreen('live-event'); }); checkAppUpdate(); loadRemoteYoutube(); loadRemoteYtShortcuts(); loadRemoteHuhuLinks(); }
     boot();
   </script>
+
 <!-- ALBAN-TV-PATCH START -->
 <style>
   .atv-img{width:1.6em;height:1.6em;object-fit:cover;border-radius:8px;vertical-align:middle;display:inline-block}
